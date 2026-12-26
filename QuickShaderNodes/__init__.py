@@ -4,17 +4,17 @@ import os
 bl_info = {
     "name": "QuickShaderNodes (BaseColor + ORM + Normal)",
     "author": "bollhoefer.dev (Original: MADPLIX)",
-    "version": (2, 1, 0),
+    "version": (2, 2, 0),
     "blender": (4, 4, 0),
     "location": "Shader Editor > Ctrl+Shift+F",
-    "description": "Fügt BaseColor, ORM und Normal Map Nodes exakt hinzu",
+    "description": "Builds a full PBR material from BaseColor, ORM and Normal textures",
     "category": "Material",
 }
 
 class NODE_OT_add_shader_setup(bpy.types.Operator):
     bl_idname = "node.add_shader_setup"
     bl_label = "Add Shader Node Setup"
-    bl_description = "Erstellt exakte Nodes: BaseColor, ORM (Separate Color), Normal Map, Mix Color Node (Multiply)"
+    bl_description = "Pick BaseColor, ORM and Normal textures and wire them into a Principled BSDF"
     bl_options = {'REGISTER', 'UNDO'}
 
     directory: bpy.props.StringProperty(subtype='DIR_PATH')
@@ -23,7 +23,7 @@ class NODE_OT_add_shader_setup(bpy.types.Operator):
     def execute(self, context):
         obj = context.object
         if not obj:
-            self.report({'ERROR'}, "Kein Objekt ausgewählt.")
+            self.report({'ERROR'}, "No object selected.")
             return {'CANCELLED'}
 
         # Map filenames to roles
@@ -38,7 +38,7 @@ class NODE_OT_add_shader_setup(bpy.types.Operator):
                 file_map["normal"] = f.name
         
         if not all(file_map.values()):
-            self.report({'ERROR'}, "Bitte genau 3 passende Texturen wählen (basecolor, metallic, normal).")
+            self.report({'ERROR'}, "Select 3 textures whose names contain basecolor, metallic and normal.")
             return {'CANCELLED'}
 
         def load_image(name):
@@ -53,7 +53,7 @@ class NODE_OT_add_shader_setup(bpy.types.Operator):
         mat.use_nodes = True
         nodes = mat.node_tree.nodes
         links = mat.node_tree.links
-        nodes.clear() # Experimental line -> removes prior nodes
+        nodes.clear()  # replaces the existing node tree
 
         output = nodes.new("ShaderNodeOutputMaterial")
         output.location = (1000, 0)
@@ -73,6 +73,7 @@ class NODE_OT_add_shader_setup(bpy.types.Operator):
         orm_tex.label = "ORM"
         orm_tex.location = (0, -100)
         orm_tex.image = load_image(file_map["metallic"])
+        orm_tex.image.colorspace_settings.name = "Non-Color"
 
         sep_color = nodes.new("ShaderNodeSeparateColor")
         sep_color.mode = 'RGB'
@@ -83,21 +84,21 @@ class NODE_OT_add_shader_setup(bpy.types.Operator):
         normal_tex.label = "Normal"
         normal_tex.location = (0, -400)
         normal_tex.image = load_image(file_map["normal"])
+        normal_tex.image.colorspace_settings.name = "Non-Color"
 
         normal_map = nodes.new("ShaderNodeNormalMap")
         normal_map.location = (200, -400)
 
-        # Mix Color Node (korrekt!)
+        # BaseColor x AO
         mix_color = nodes.new("ShaderNodeMix")
-        mix_color.data_type = 'RGBA'  # Korrigierter Wert!
-        mix_color.blend_type = 'MULTIPLY'  # Wichtig!
+        mix_color.data_type = 'RGBA'
+        mix_color.blend_type = 'MULTIPLY'
         mix_color.inputs[0].default_value = 1.0  # Factor
         mix_color.location = (400, 200)
 
-        # Verbindungen exakt wie im Bild
-        links.new(base_tex.outputs["Color"], mix_color.inputs[6])  # Eingang A (oben)
+        links.new(base_tex.outputs["Color"], mix_color.inputs[6])  # A
         links.new(orm_tex.outputs["Color"], sep_color.inputs["Color"])
-        links.new(sep_color.outputs["Red"], mix_color.inputs[7])   # Eingang B (unten AO)
+        links.new(sep_color.outputs["Red"], mix_color.inputs[7])   # B (AO)
         links.new(mix_color.outputs["Result"], bsdf.inputs["Base Color"])
 
         links.new(sep_color.outputs["Green"], bsdf.inputs["Roughness"])
